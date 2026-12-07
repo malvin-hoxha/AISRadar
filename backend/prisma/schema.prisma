@@ -1,0 +1,76 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [postgis]
+}
+
+enum AlertEventType {
+  ENTERED
+  EXITED
+}
+
+model Vessel {
+  mmsi Int @id
+  name String?
+  shipType Int? @map("ship_type")
+  destination String?
+  lastLat Float? @map("last_lat")
+  lastLon      Float?                                @map("last_lon")
+  lastSpeed    Float?                                @map("last_speed")
+  lastCourse   Float?                                @map("last_course")
+  lastHeading  Int?                                  @map("last_heading")
+  lastLocation Unsupported("geometry(Point, 4326)")? @map("last_location")
+  lastSeenAt   DateTime                              @default(now()) @map("last_seen_at")
+
+  positions VesselPositionLog[]
+  alerts    GeofenceAlert[]
+
+  @@map("vessels")
+}
+
+model VesselPositionLog {
+  id         BigInt   @id @default(autoincrement())
+  vesselMmsi Int      @map("vessel_mmsi")
+  latitude   Float
+  longitude  Float
+  speedKnots Float    @map("speed_knots")
+  course     Float
+  heading    Int
+  recordedAt DateTime @map("recorded_at")
+
+  vessel Vessel @relation(fields: [vesselMmsi], references: [mmsi], onDelete: Cascade)
+
+  @@index([vesselMmsi, recordedAt])
+  @@map("vessel_position_logs")
+}
+
+model Geofence {
+  id          String                                @id @default(uuid())
+  name        String
+  description String?
+  area        Unsupported("geometry(Polygon, 4326)")
+  isActive    Boolean                               @default(true) @map("is_active")
+  createdAt   DateTime                              @default(now()) @map("created_at")
+
+  alerts GeofenceAlert[]
+
+  @@map("geofences")
+}
+
+model GeofenceAlert {
+  id          String         @id @default(uuid())
+  vesselMmsi  Int            @map("vessel_mmsi")
+  geofenceId  String         @map("geofence_id")
+  eventType   AlertEventType @map("event_type")
+  triggeredAt DateTime       @default(now()) @map("triggered_at")
+
+  vessel   Vessel   @relation(fields: [vesselMmsi], references: [mmsi], onDelete: Cascade)
+  geofence Geofence @relation(fields: [geofenceId], references: [id], onDelete: Cascade)
+
+  @@index([triggeredAt])
+  @@map("geofence_alerts")
+}
