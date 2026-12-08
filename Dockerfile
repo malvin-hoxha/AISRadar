@@ -21,7 +21,7 @@ RUN npm ci
 COPY backend/tsconfig.json ./
 COPY backend/src ./src/
 
-RUN npx prisma generate
+RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npx prisma generate
 RUN npm run build
 
 # Stage 3: Single Production Runtime
