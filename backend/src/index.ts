@@ -51,12 +51,11 @@ io.on('connection', async (socket) => {
 });
 
 // Start background AIS ingestion worker & broadcast updates via Socket.io
-const workerInterval = startAisIngestionWorker(
+const aisWorkerHandle = await startAisIngestionWorker(
     {
         onVesselsUpdated: (vessels) => {
             io.emit('vessels:update', vessels);
         },
-
         onAlertsTriggered: (alerts) => {
             io.emit('geofence:alerts', alerts);
         },
@@ -65,13 +64,14 @@ const workerInterval = startAisIngestionWorker(
 );
 
 httpServer.listen(PORT, () => {
-  console.log(`[Server] AISRadar backend running on http://localhost:${PORT}`);
+    console.log(`[Server] AISRadar backend running on http://localhost:${PORT}`);
 });
 
 // Graceful shutdown
 async function shutdown(signal: string) {
     console.log(`\n[Server] Received ${signal}, shutting down gracefully...`);
-    clearInterval(workerInterval);
+    await aisWorkerHandle.worker.close();
+    await aisWorkerHandle.queue.close();
     io.close();
     await prisma.$disconnect();
     redis.disconnect();

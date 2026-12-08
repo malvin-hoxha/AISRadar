@@ -1,5 +1,6 @@
 import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
+import { Queue, Worker } from 'bullmq';
 import { evaluateVesselGeofences, type TriggeredAlert } from './geofence.service.js';
 
 // Digitraffic open AIS endpoints:
@@ -169,36 +170,69 @@ export async function runIngestionCycle(callbacks?: IngestionCallbacks): Promise
         if (triggered.length > 0) {
             allNewAlerts.push(...triggered);
         }
+    }
 
-        // 4. Cache the full live snapshot in Redis for sub-millisecond REST API reads
-        await redis.set('vessels:latest', JSON.stringify(vessels), 'EX', 120);
+    // 4. Cache the full live snapshot in Redis for sub-millisecond REST API reads
+    await redis.set('vessels:latest', JSON.stringify(vessels), 'EX', 120);
 
-        console.log(
-            `[AIS] Synced ${vessels.length} vessels | ${allNewAlerts.length} new geofence alerts`
-        );
+    console.log(
+        `[AIS] Synced ${vessels.length} vessels | ${allNewAlerts.length} new geofence alerts`
+    );
 
-        // 5. Notify Socket.io layer if listeners are attached
-        callbacks?.onVesselsUpdated?.(vessels);
-        if (allNewAlerts.length > 0) {
-            callbacks?.onAlertsTriggered?.(allNewAlerts);
-        }
+    // 5. Notify Socket.io layer if listeners are attached
+    callbacks?.onVesselsUpdated?.(vessels);
+    if (allNewAlerts.length > 0) {
+        callbacks?.onAlertsTriggered?.(allNewAlerts);
     }
 }
 
-export function startAisIngestionWorker(
-    callbacks?: IngestionCallbacks,
-    intervalMs = 15_000
-): NodeJS.Timeout {
-    console.log(`[AIS] Starting ingestion worker (interval: ${intervalMs / 1000}s)...`);
+const AIS_QUEUE_NAME = 'ais-ingestion';
 
-    // Run immediately on boot, then every intervalMs
-    runIngestionCycle(callbacks).catch((err) => {
-        console.error('[AIS] Initial ingestion cycle failed:', err);
+const bullConnection = {
+  url: process.env.REDIS_URL || 'redis://localhost:6379',
+};
+
+export interface AisWorkerHandle {
+  queue: Queue;
+  worker: Worker;
+}
+
+export async function startAisIngestionWorker(
+    callbacks: IngestionCallbacks,
+    intervalMs = 15_000
+): Promise<AisWorkerHandle> {
+    const queue = new Queue(AIS_QUEUE_NAME, {
+        connection: bullConnection,
+        defaultJobOptions: {
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 2000 },
+            removeOnComplete: 50,
+            removeOnFail: 100,
+        }
     });
 
-    return setInterval(() => {
-        runIngestionCycle(callbacks).catch((err) => {
-            console.error('[AIS] Scheduled ingestion cycle failed:', err);
-        });
-    }, intervalMs);
+    const worker = new Worker(
+        AIS_QUEUE_NAME,
+            async () => {
+                await runIngestionCycle(callbacks);
+            },
+            {
+                connection: bullConnection,
+                concurrency: 1,
+            }
+    );
+
+    worker.on('failed', (job, err) => {
+        console.error(`[BullMQ] AIS job ${job?.id} failed:`, err.message);
+    });
+
+    await queue.upsertJobScheduler(
+        'helsinki-ais-poll',
+        { every: intervalMs },
+        { name: 'poll-digitraffic' }
+    );
+
+    console.log(`[BullMQ] AIS ingestion scheduler active (every ${intervalMs / 1000}s)`);
+
+    return { queue, worker };
 }
