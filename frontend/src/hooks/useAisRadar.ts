@@ -8,7 +8,10 @@ import type {
   TrackPoint,
 } from '../types/ais';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+const API_URL = (
+  import.meta.env.VITE_API_URL ??
+  (import.meta.env.DEV ? 'http://localhost:4000' : '')
+).replace(/\/$/, '');
 
 async function fetchJson<T>(path: string): Promise<T> {
   const res = await fetch(`${API_URL}${path}`);
@@ -46,7 +49,7 @@ export function useAisRadar() {
 
     // 2. Socket.io pushes live updates directly into TanStack Query cache
     useEffect(() => {
-        const socket = io(API_URL, {
+        const socket = io(API_URL || undefined, {
             transports: ['websocket', 'polling'],
         });
 

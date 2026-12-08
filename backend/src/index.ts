@@ -1,4 +1,7 @@
 import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { createServer } from 'node:http';
@@ -8,8 +11,9 @@ import { prisma } from './lib/prisma.js';
 import { redis } from './lib/redis.js';
 import { startAisIngestionWorker } from './services/ais-ingestion.service.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3001;
-const CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://localhost:5173';
+const CORS_ORIGIN = (process.env.CORS_ORIGIN || 'http://localhost:5173').replace(/\/$/, '');
 
 const app = express();
 const httpServer = createServer(app);
@@ -30,6 +34,15 @@ app.get('/health', (_req, res) => {
 });
 
 app.use('/api', apiRouter);
+
+// Serve built frontend in production
+const publicDir = path.join(__dirname, '../public');
+if (fs.existsSync(publicDir)) {
+    app.use(express.static(publicDir));
+    app.get('/*splat', (_req, res) => {
+        res.sendFile(path.join(publicDir, 'index.html'));
+    });
+}
 
 // WebSocket connection handler
 io.on('connection', async (socket) => {
